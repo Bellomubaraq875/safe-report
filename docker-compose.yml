@@ -1,0 +1,55 @@
+# docker compose up --build
+# Needs a .env file next to this one (copy .env.example). Open http://localhost:3000
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes: [mongo-data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  ai:
+    build: ./ai-service
+    restart: unless-stopped
+    environment:
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3-flash-preview}
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      mongo: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://mongo:27017/safe_report
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (at least 32 random characters)}
+      ADMIN_NAME: ${ADMIN_NAME:-Administrator}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?Set ADMIN_EMAIL in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env (at least 10 characters)}
+      AI_SERVICE_URL: http://ai:8000
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY:-}
+      # Proxies between the user and this API, counting the Next.js server itself. See README "Rate limiting & proxies".
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      NOMINATIM_USER_AGENT: ${NOMINATIM_USER_AGENT:-SafeReport/1.0 (set-NOMINATIM_USER_AGENT-in-env)}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    volumes: [uploads:/app/uploads]
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_URL: http://api:4000
+        NEXT_PUBLIC_EMERGENCY_NUMBER: ${NEXT_PUBLIC_EMERGENCY_NUMBER:-112}
+        NEXT_PUBLIC_CONTACT_EMAIL: ${NEXT_PUBLIC_CONTACT_EMAIL:-}
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["3000:3000"]
+
+volumes:
+  mongo-data:
+  uploads:
